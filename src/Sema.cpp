@@ -327,16 +327,13 @@ const Type* Sema::resolve_struct_definition(TypeSpecId id,
             if (record->complete)
                 diagnostics_.error(loc, "redefinition of 'struct " + *definition.tag + "'");
         } else {
-            record = model_.add_struct(definition.tag, loc, false);
+            record = types_.add_struct(definition.tag);
             model_.bind_tag(current_, definition.tag, record);
         }
     } else {
-        record = model_.add_struct(Symbol(), loc, true);
+        record = types_.add_struct(Symbol());
     }
 
-    record->loc = loc;
-    record->anonymous = !definition.tag;
-    record->type = types_.struct_type(record);
     record->fields.clear();
     model_.type_spec(id).record = record;
 
@@ -359,7 +356,6 @@ const Type* Sema::resolve_struct_definition(TypeSpecId id,
         FieldInfo info;
         info.name = result.name;
         info.type = result.type;
-        info.decl = field_id;
         record->fields.push_back(std::move(info));
     }
 
@@ -367,8 +363,6 @@ const Type* Sema::resolve_struct_definition(TypeSpecId id,
         diagnostics_.error(loc, "struct has no members");
 
     record->complete = true;
-    for (size_t i = 0; i < record->fields.size(); ++i)
-        record->fields[i].offset = layout_.field_offset(record, unsigned(i));
     return record->type;
 }
 
@@ -384,15 +378,13 @@ const Type* Sema::resolve_struct_reference(TypeSpecId id,
         // scope even when an outer scope already declares a tag with that name.
         record = model_.binding_tag(current_, reference.tag);
         if (!record) {
-            record = model_.add_struct(reference.tag, loc, false);
-            record->type = types_.struct_type(record);
+            record = types_.add_struct(reference.tag);
             model_.bind_tag(current_, reference.tag, record);
         }
     } else {
         record = lookup_tag(reference.tag);
         if (!record) {
-            record = model_.add_struct(reference.tag, loc, false);
-            record->type = types_.struct_type(record);
+            record = types_.add_struct(reference.tag);
             model_.bind_tag(current_, reference.tag, record);
         }
     }

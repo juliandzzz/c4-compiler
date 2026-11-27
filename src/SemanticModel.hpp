@@ -6,7 +6,6 @@
 
 #include <cstdint>
 #include <deque>
-#include <memory>
 #include <unordered_map>
 #include <variant>
 #include <vector>
@@ -40,25 +39,6 @@ enum class ScopeKind {
     Block,
     FunctionPrototype, // parameter list of a non-defining declarator
     Function,          // definition parameters + body, and labels
-};
-
-struct FieldInfo {
-    Symbol name;
-    const Type* type = nullptr;
-    DeclId decl;
-    uint64_t offset = 0;
-};
-
-/// A struct/union tag record.  This is a semantic entity, not an AST node.
-/// Struct types point at it, which is what permits recursive and incomplete
-/// types.  Fields are populated during Sema.
-struct StructDecl {
-    Symbol tag;
-    SourceLoc loc;
-    std::vector<FieldInfo> fields;
-    bool complete = false;
-    bool anonymous = false;
-    const Type* type = nullptr;
 };
 
 /// A declared object or function.  The entity, not any declaration, owns the
@@ -163,6 +143,8 @@ struct LabelInfo {
 /// completed AST; Sema fills it in.  The model also owns the translation unit's
 /// entities and lexical scopes: EntityIds and ScopeIds are indices into stable
 /// storage, so they never depend on the position of a mutable scope stack.
+/// Tag records are owned by TypeContext; the model links declarations and
+/// scopes to them.
 class SemanticModel {
 public:
     explicit SemanticModel(const AST& ast);
@@ -239,23 +221,12 @@ public:
     LabelId lookup_label(ScopeId scope, Symbol name) const;
     bool bind_label(ScopeId scope, Symbol name, LabelId label);
 
-    StructDecl* add_struct(Symbol tag, SourceLoc loc, bool anonymous) {
-        auto owned = std::make_unique<StructDecl>();
-        owned->tag = tag;
-        owned->loc = loc;
-        owned->anonymous = anonymous;
-        StructDecl* result = owned.get();
-        structs_.push_back(std::move(owned));
-        return result;
-    }
-
 private:
     std::vector<ExprInfo> exprs_;
     std::vector<DeclInfo> decls_;
     std::vector<TypeSpecInfo> type_specs_;
     std::vector<LabelInfo> labels_;
     std::vector<LabelId> goto_targets_;
-    std::vector<std::unique_ptr<StructDecl>> structs_;
 
     // Stable storage: push_back does not invalidate references, and the indices
     // are the EntityId/ScopeId values.

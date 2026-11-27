@@ -44,8 +44,8 @@ borrows the type context and layout; compile modes construct a
 TargetEnvironment that owns the LLVM context, data layout, and type layout.
 Frontend-only modes never register LLVM targets or create a target machine.
 
-The architecture, invariants, and verification record are documented in
-[docs/DESIGN.md](docs/DESIGN.md).
+The architecture, its FR–DP design matrix, the invariants, and the verification
+record are documented in [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Requirements
 

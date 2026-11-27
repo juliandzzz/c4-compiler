@@ -1,7 +1,5 @@
 #include "Type.hpp"
 
-#include "SemanticModel.hpp"
-
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/LLVMContext.h"
@@ -54,11 +52,20 @@ const Type* TypeContext::array_of(const Type* element, uint64_t count) {
 }
 
 const Type* TypeContext::struct_type(StructDecl* record) {
-    auto it = structs_.find(record);
-    if (it != structs_.end())
+    auto it = struct_types_.find(record);
+    if (it != struct_types_.end())
         return it->second;
     const Type* result = allocate(Type::Struct{record});
-    structs_[record] = result;
+    struct_types_[record] = result;
+    return result;
+}
+
+StructDecl* TypeContext::add_struct(Symbol tag) {
+    auto record = std::make_unique<StructDecl>();
+    record->tag = tag;
+    StructDecl* result = record.get();
+    records_.push_back(std::move(record));
+    result->type = struct_type(result);
     return result;
 }
 

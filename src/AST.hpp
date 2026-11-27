@@ -2,7 +2,6 @@
 
 #include "Support.hpp"
 #include "SymbolInternalizer.hpp"
-#include "Type.hpp"
 
 #include <cassert>
 #include <cstdint>

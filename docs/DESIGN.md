@@ -79,7 +79,7 @@ Source files:
     src/Lexer.*            maximal-munch lexer, comments, constants, escapes
     src/SymbolInternalizer.*  interned Symbol handles (pointer identity)
     src/AST.*              vector-owned AST, typed IDs, declarator queries
-    src/Type.*             interned algebraic types, TypeLayout over DataLayout
+    src/Type.*             interned algebraic types, tag records, TypeLayout over DataLayout
     src/SemanticModel.*    entities, scopes, and per-node semantic results
     src/Parser.*           recursive-descent / precedence-climbing parser
     src/Sema.*             scopes, declarators, type checking, labels
@@ -216,7 +216,8 @@ counts:
 - Scope storage: kind, parent, and ordinary/tag/label bindings.
 - TypeSpecInfo: resolved StructDecl*.
 - LabelInfo and per-StmtId goto targets.
-- Owns StructDecl records (tag, fields with types/offsets, completeness).
+- No tag-record storage: TypeContext owns the records; the model keeps the
+  non-owning links that name them.
 
 A function definition adopts the prototype scope of its defining declarator
 as the function scope: parameter bindings and parameter-list tags remain
@@ -232,7 +233,7 @@ category:
 - Void, Char, Int: no payload.
 - Pointer{pointee}.
 - Function{result, params}.
-- Struct{record}: a semantic StructDecl*, not a tag spelling.
+- Struct{record}: a StructDecl* owned by TypeContext, not a tag spelling.
 - Array{element, count}: used only for string literals (C4 has no array
   declarators).
 
@@ -250,6 +251,13 @@ owned by TypeContext in stable heap storage, so const Type* is a stable
 canonical handle.  Incomplete and completed references to the same struct
 retain the same Type, recursive structs through pointers work, and shadowed
 tags have distinct identities.
+
+TypeContext also owns the tag records.  add_struct creates a record and its
+canonical struct type together; Sema then fills the record's fields and marks
+it complete, which is what makes recursive and incomplete types possible.  The
+type layer therefore no longer depends on the semantic model: Type.cpp includes
+only Type.hpp, and the model holds non-owning links from scopes, declarations,
+and type specifiers.
 
 TypeLayout maps types to LLVM types and uses the host llvm::DataLayout for
 sizes, alignment, and field offsets; Sema and CodeGen share it, so sizeof
@@ -499,6 +507,155 @@ Evidence (constant-branch program):
 --optimize output contains "ret i32 2", has no icmp, no if.else and no
 while.body; the deleted branches and blocks are gone.
 
+## Design matrix (FR–DP)
+
+The pipeline diagram records the intended layering; this matrix records the
+layering the code actually has.  For each functional requirement (FR) it marks
+the design parameters (DPs) -- modules, state owners, and mechanisms -- that a
+change would have to touch.  A mark means the requirement's behaviour depends
+on that DP, so changing it can change the requirement's outcome; a cell is
+marked only where a concrete dependency exists in the code (a call, an
+include, or shared mutable state), never where the diagram alone suggests one.
+
+Rows are requirements in pipeline order; columns are design parameters in
+dependency order, from the shared foundation on the left to the composition
+root on the right.  "O" marks the DP that owns the requirement's behaviour;
+"x" marks another DP the requirement depends on.  An "x" to the right of the
+owning "O" is a dependency on something later in the order: either deliberate
+composition-root policy or a coupling signal.
+
+Requirements:
+
+- FR-LEX -- lexical analysis: maximal-munch tokens, comments, escapes, and
+  ISO-8859-1 bytes with 1-based positions (L-001..L-015, A-008..A-010).
+  Owner: Lexer.
+- FR-SYN -- syntax analysis: the C4 grammar over the token stream into a
+  syntax-only AST, reporting the first offending token (C-001..C-013).
+  Owner: Parser.
+- FR-NAME -- declaration semantics: scopes, entity identity and linkage,
+  tentative definitions, tags, labels (S-001..S-030, declaration rules).
+  Owner: Sema over SemanticModel.
+- FR-TYPE -- expression semantics: canonical types, conversions, value
+  categories, constant values, the null-pointer rule (S-001..S-030,
+  expression rules).  Owner: Sema over TypeContext.
+- FR-LAY -- object layout: sizeof, alignment, and field offsets agree between
+  the front end and the emitted IR (S-* sizeof, F-* struct layout).
+  Owner: TypeLayout.
+- FR-PRT -- pretty printing: the reference task-D format, from the AST alone
+  (D-001..D-008).  Owner: Printer.
+- FR-IR -- IR generation: verifier-clean LLVM 23 IR that preserves C4
+  semantics (F-001..F-009).  Owner: CodeGen.
+- FR-OPT -- optimization: mem2reg and the project's own SCCP (G-001..G-010).
+  Owner: Optimizer/SCCP.
+- FR-CLI -- CLI and diagnostic contract: modes, exit codes, message format
+  (A-001..A-007).  Owner: Compiler/main.
+- FR-LIFE -- stage ownership and lifetimes: symbols, AST, and model move
+  forward exactly once, and no partially analyzed stage can reach CodeGen
+  (invariants 16, 17, 19, 20).  Owner: Compiler.
+
+Design parameters, left to right:
+
+    Sup  Support (SourceLoc, CompileError, Diagnostics)
+    Sym  SymbolInternalizer
+    Tok  Token and token kinds
+    Lex  Lexer
+    AST  AST
+    Par  Parser
+    Typ  TypeContext (canonical types and tag records)
+    Mod  SemanticModel (entities, scopes, per-node results)
+    Lay  TypeLayout
+    Sema Sema
+    Prt  Printer
+    CG   CodeGen
+    Opt  Optimizer and SCCP
+    Drv  Compiler (stage entry points, TargetEnvironment, run) and main
+
+| FR | Sup | Sym | Tok | Lex | AST | Par | Typ | Mod | Lay | Sema | Prt | CG | Opt | Drv |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| FR-LEX | x | x | x | O | | | | | | | | | | x |
+| FR-SYN | x | x | x | | x | O | | | | | | | | |
+| FR-NAME | x | x | | | x | | x | x | | O | | | | |
+| FR-TYPE | x | | | | x | | x | x | | O | | | | |
+| FR-LAY | | | | | x | | x | x | O | x | | | | x |
+| FR-PRT | | | | | x | | | | | | O | | | |
+| FR-IR | | | | | x | | x | x | x | | | O | | x |
+| FR-OPT | | | | | | | | | | | | x | O | x |
+| FR-CLI | x | | | | | | | | | | | | | O |
+| FR-LIFE | | x | x | | x | | x | x | x | | | | | O |
+
+Two features put marks to the right of an owning "O": the driver column and
+the FR-LAY row.  A third feature does not break the triangle but matters more:
+the type/record cluster is the densest block, and it is the one place where two
+requirements share mutable state.  Apart from these, every stage module depends
+only on DPs to its left.
+
+1. The driver column is marked by six requirements.  The composition root owns
+   the file-read path and its diagnostic (Compiler.cpp, tokenize_file), the
+   frontend-only DataLayout used for sizeof, the module triple and data layout,
+   the mem2reg-then-SCCP order, and the stage-result ownership contracts with
+   their declaration order (Compiler.hpp).  This is deliberate: stage modules
+   stay free of I/O and mode policy.  The cost is that CLI-level changes can
+   affect any FR, so those behaviours are verified through the driver, not per
+   stage.
+
+2. The type/record cluster {Typ, Mod, Lay, Sema} is still the densest block,
+   but it is no longer cyclic.  TypeContext owns the tag records and keys
+   struct identity by the StructDecl pointer (Type.cpp); StructDecl holds the
+   canonical Type* and the field list TypeLayout reads.  Sema creates records
+   through TypeContext::add_struct and is their only writer, so the dependency
+   runs one way: Sema writes records through TypeContext, TypeLayout reads
+   them, and neither the type layer nor the model depends on Sema.  In matrix
+   terms FR-TYPE marks Mod and FR-NAME marks Typ, so the two requirements
+   share state, but a change to struct representation stays inside the type
+   layer.
+
+3. Layout is split between computation and application.  TypeLayout computes
+   sizeof and offsets (Type.cpp); Sema applies them to sizeof expressions
+   (Sema::check_sizeof_type).  FR-LAY marks both, so a sizeof change may touch
+   either module.  The split is tolerable because TypeLayout is a pure function
+   of a completed StructDecl.
+
+FR-OPT marks CG because mem2reg and SCCP consume the IR shape CodeGen emits:
+entry-block allocas for mem2reg, and the PHI and branch forms SCCP folds and
+rewrites.  That is a data contract through the IR, not a module dependency;
+SCCP links only LLVM.
+
+Sema also owns two requirements (FR-NAME and FR-TYPE) in one class.  That is a
+column serving two rows: both share the declarator and scope machinery, so a
+change to one can regress the other, and neither is reviewed in isolation.
+This is not a cycle, and splitting the class is only worth its cost when a
+concrete change forces it.
+
+### Coupling signals and resolved cuts
+
+1. StructDecl ownership (resolved).  The tag record moved from SemanticModel to
+   Type.hpp and is now owned by TypeContext: add_struct creates a record and
+   its canonical struct type together, and Type.cpp no longer includes
+   SemanticModel.hpp.  The model keeps non-owning links from scopes,
+   declarations, and type specifiers, so the type layer is usable and testable
+   on its own and struct-representation changes stay in one module.
+
+2. Write-only record state (resolved).  FieldInfo::offset, StructDecl::loc, and
+   StructDecl::anonymous were written but never read; all three are gone, which
+   also removes the second Sema -> TypeLayout call.  AST.hpp no longer includes
+   Type.hpp for a Type it never names.  Field offsets remain a TypeLayout query
+   covered by TypeTests, but no record stores them; CodeGen uses LLVM's
+   CreateStructGEP.
+
+3. Sema's two requirements (open).  A name-resolution pass and a type-checking
+   pass over the same model would give FR-NAME and FR-TYPE separate owners, but
+   the two share scope, declarator, and entity machinery that would have to be
+   duplicated or extracted first.  The matrix records the coupling; it does not
+   yet justify the split.
+
+Scope: this matrix covers behaviour-bearing modules.  LLVM itself, the Catch2
+suite, and the conformance harness are outside it.
+
+Maintenance: update the matrix when a module boundary or an FR owner changes,
+and re-derive cells from the include graph and call sites rather than from the
+pipeline diagram.  A new "x" to the right of its owning "O" is a coupling
+signal to resolve or to justify here, not a cell to add silently.
+
 ## Invariants
 
 1. AST nodes are syntax-only; semantic results never extend node lifetime.
@@ -540,6 +697,9 @@ while.body; the deleted branches and blocks are gone.
 21. The Printer consumes only the AST and writes to a caller-owned stream; it
     holds no semantic model, intermediate text, or formatting state between
     nodes.
+22. A struct tag record is owned by TypeContext; scopes, declarations, and type
+    specifiers hold non-owning links, and Sema is the only writer that
+    completes a record.
 
 ## Build and test
 

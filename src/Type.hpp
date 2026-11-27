@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Support.hpp"
 #include "SymbolInternalizer.hpp"
 
 #include <cstdint>
@@ -18,7 +17,27 @@ class Type;
 class StructType;
 } // namespace llvm
 
-struct StructDecl;
+struct Type;
+
+/// One member of a struct tag record.  A field carries only its name and
+/// type; member declaration IDs and offsets have no consumer, so the
+/// record stays a pure description of the type it defines.
+struct FieldInfo {
+    Symbol name;
+    const Type* type = nullptr;
+};
+
+/// A struct tag record: the identity behind a struct type.  TypeContext
+/// owns records, so a struct type and its tag record are created together
+/// and the record stays mutable for Sema to complete after the type
+/// exists.  That mutability is what makes recursive and incomplete types
+/// possible.
+struct StructDecl {
+    Symbol tag;
+    std::vector<FieldInfo> fields;
+    bool complete = false;
+    const Type* type = nullptr;
+};
 
 /// Canonical C4 type.  Types are interned by TypeContext, so equality is
 /// pointer equality.  The variant discriminator is the representation: each
@@ -135,6 +154,11 @@ public:
     const Type* array_of(const Type* element, uint64_t count);
     const Type* struct_type(StructDecl* record);
 
+    /// Creates a tag record owned by this context together with its canonical
+    /// struct type.  Records live in stable storage, so a StructDecl* stays
+    /// valid for the life of the context.
+    StructDecl* add_struct(Symbol tag);
+
     /// Human-readable type for diagnostics (not the pretty-printer format).
     static std::string to_string(const Type* type);
 
@@ -148,7 +172,8 @@ private:
     std::map<const Type*, const Type*> pointers_;
     std::map<std::pair<const Type*, std::vector<const Type*>>, const Type*> functions_;
     std::map<std::pair<const Type*, uint64_t>, const Type*> arrays_;
-    std::map<StructDecl*, const Type*> structs_;
+    std::map<StructDecl*, const Type*> struct_types_;
+    std::vector<std::unique_ptr<StructDecl>> records_;
 };
 
 /// Bridges C4 types to LLVM's DataLayout.  Both semantic analysis (for

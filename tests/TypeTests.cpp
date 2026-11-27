@@ -114,7 +114,7 @@ TEST_CASE("TypeContext preserves struct identity across completion", "[type]") {
     CHECK(types.struct_type(&node) == incomplete);
 
     // Recursion through a pointer keeps the canonical struct type.
-    node.fields.push_back(FieldInfo{Symbol(), types.pointer_to(incomplete), DeclId{}, 0});
+    node.fields.push_back(FieldInfo{Symbol(), types.pointer_to(incomplete)});
     CHECK(node.fields[0].type->pointee() == incomplete);
     CHECK(types.pointer_to(incomplete) == types.pointer_to(types.struct_type(&node)));
 
@@ -183,8 +183,8 @@ TEST_CASE("TypeLayout maps primitive, pointer, array, and struct types", "[type]
     record.complete = true;
     const Type* record_type = types.struct_type(&record);
     record.type = record_type;
-    record.fields.push_back(FieldInfo{Symbol(), types.char_type(), DeclId{}, 0});
-    record.fields.push_back(FieldInfo{Symbol(), types.int_type(), DeclId{}, 0});
+    record.fields.push_back(FieldInfo{Symbol(), types.char_type()});
+    record.fields.push_back(FieldInfo{Symbol(), types.int_type()});
 
     CHECK(layout.size_of(record_type) == 8);
     CHECK(layout.field_offset(&record, 0) == 0);
