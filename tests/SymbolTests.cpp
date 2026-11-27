@@ -84,9 +84,8 @@ TEST_CASE("symbol ownership survives token and AST stage moves", "[symbol]") {
 
     llvm::LLVMContext context;
     llvm::DataLayout data_layout("e-m:o-i64:64-i128:128-n32:64-S128");
-    TypeContext types;
     TypeLayout layout(context, data_layout);
-    AnalyzedProgram analyzed = analyze(std::move(parsed), types, layout);
+    AnalyzedProgram analyzed = analyze(std::move(parsed), layout);
 
     const SemanticModel& model = analyzed.model();
     EntityId entity_id = model.binding(model.file_scope(), ast_name);

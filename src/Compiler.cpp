@@ -109,15 +109,15 @@ ParsedProgram parse(TokenizedSource source) {
     return ParsedProgram(source.filename_, std::move(source.symbols_), std::move(ast));
 }
 
-AnalyzedProgram analyze(ParsedProgram program, TypeContext& types, TypeLayout& layout) {
-    AnalyzedProgram analyzed(std::move(program), types, layout);
+AnalyzedProgram analyze(ParsedProgram program, TypeLayout& layout) {
+    AnalyzedProgram analyzed(std::move(program), layout);
     Diagnostics diagnostics(analyzed.filename());
-    Sema sema(analyzed.ast(), analyzed.model_, types, layout, diagnostics);
+    Sema sema(analyzed.ast(), analyzed.model_, analyzed.types_, layout, diagnostics);
     sema.analyze();
     return analyzed;
 }
 
-std::unique_ptr<llvm::Module> generate_module(const AnalyzedProgram& program,
+std::unique_ptr<llvm::Module> generate_module(AnalyzedProgram& program,
                                               TargetEnvironment& target, std::string module_name) {
     auto module = std::make_unique<llvm::Module>(module_name, target.context());
     module->setTargetTriple(llvm::Triple(target.triple()));
@@ -170,15 +170,13 @@ int run(const std::string& filename, CompileMode mode) {
         }
         case CompileMode::Parse: {
             FrontendEnvironment environment;
-            TypeContext types;
-            analyze(parse(tokenize_file(filename)), types, environment.layout);
+            analyze(parse(tokenize_file(filename)), environment.layout);
             return 0;
         }
         case CompileMode::PrintAst: {
             FrontendEnvironment environment;
-            TypeContext types;
             AnalyzedProgram program =
-                analyze(parse(tokenize_file(filename)), types, environment.layout);
+                analyze(parse(tokenize_file(filename)), environment.layout);
             // The printer needs only the AST; semantic analysis still runs so that
             // --print-ast rejects the same invalid programs as --parse (task D-001).
             Printer printer(program.ast(), std::cout);
@@ -191,8 +189,7 @@ int run(const std::string& filename, CompileMode mode) {
             // Backend modes are the only ones that register targets or create a
             // target machine; the environment's TypeLayout is the one Sema uses.
             TargetEnvironment target;
-            TypeContext types;
-            AnalyzedProgram program = analyze(std::move(parsed), types, target.layout());
+            AnalyzedProgram program = analyze(std::move(parsed), target.layout());
 
             std::string output = output_path(filename);
             std::unique_ptr<llvm::Module> module = generate_module(program, target, output);

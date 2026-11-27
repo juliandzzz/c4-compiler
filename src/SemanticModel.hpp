@@ -210,15 +210,15 @@ public:
         return scopes_.size();
     }
 
-    EntityId binding(ScopeId scope, Symbol name) const;
-    EntityId lookup(ScopeId scope, Symbol name) const;
+    [[nodiscard]] EntityId binding(ScopeId scope, Symbol name) const;
+    [[nodiscard]] EntityId lookup(ScopeId scope, Symbol name) const;
     bool bind(ScopeId scope, Symbol name, EntityId entity);
 
-    StructDecl* binding_tag(ScopeId scope, Symbol name) const;
-    StructDecl* lookup_tag(ScopeId scope, Symbol name) const;
+    [[nodiscard]] StructDecl* binding_tag(ScopeId scope, Symbol name) const;
+    [[nodiscard]] StructDecl* lookup_tag(ScopeId scope, Symbol name) const;
     bool bind_tag(ScopeId scope, Symbol name, StructDecl* record);
 
-    LabelId lookup_label(ScopeId scope, Symbol name) const;
+    [[nodiscard]] LabelId lookup_label(ScopeId scope, Symbol name) const;
     bool bind_label(ScopeId scope, Symbol name, LabelId label);
 
 private:

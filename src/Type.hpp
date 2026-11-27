@@ -77,6 +77,13 @@ struct Type {
         return std::get_if<T>(&node_);
     }
 
+    /// Dispatches over the active alternative.  A visitor must handle every
+    /// category, so adding a category becomes a compile error at each dispatch
+    /// point instead of a runtime failure.
+    template <typename Visitor> decltype(auto) visit(Visitor&& visitor) const {
+        return std::visit(std::forward<Visitor>(visitor), node_);
+    }
+
     /// Category-specific accessors.  Each one requires the matching alternative;
     /// std::get fails loudly on a mismatched access instead of exposing an
     /// unrelated field.
@@ -152,7 +159,6 @@ public:
     const Type* pointer_to(const Type* element);
     const Type* function_of(const Type* result, std::vector<const Type*> params);
     const Type* array_of(const Type* element, uint64_t count);
-    const Type* struct_type(StructDecl* record);
 
     /// Creates a tag record owned by this context together with its canonical
     /// struct type.  Records live in stable storage, so a StructDecl* stays
@@ -172,7 +178,6 @@ private:
     std::map<const Type*, const Type*> pointers_;
     std::map<std::pair<const Type*, std::vector<const Type*>>, const Type*> functions_;
     std::map<std::pair<const Type*, uint64_t>, const Type*> arrays_;
-    std::map<StructDecl*, const Type*> struct_types_;
     std::vector<std::unique_ptr<StructDecl>> records_;
 };
 
@@ -186,9 +191,9 @@ public:
     llvm::Type* llvm_type(const Type* type) const;
     llvm::StructType* llvm_struct(StructDecl* record) const;
 
-    uint64_t size_of(const Type* type) const;
-    uint64_t align_of(const Type* type) const;
-    uint64_t field_offset(StructDecl* record, unsigned index) const;
+    [[nodiscard]] uint64_t size_of(const Type* type) const;
+    [[nodiscard]] uint64_t align_of(const Type* type) const;
+    [[nodiscard]] uint64_t field_offset(StructDecl* record, unsigned index) const;
 
 private:
     llvm::LLVMContext& context_;

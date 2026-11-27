@@ -6,19 +6,20 @@
 #include <string>
 #include <string_view>
 
+/// Builds one overload set from several lambdas, for std::visit.
+template <typename... Ts> struct Overloaded : Ts... {
+    using Ts::operator()...;
+};
+template <typename... Ts> Overloaded(Ts...) -> Overloaded<Ts...>;
+
 /// A one-based source position.  The lexer is the only component that
 /// produces these; all later phases simply carry them along.
 struct SourceLoc {
     uint32_t line = 0;
     uint32_t column = 0;
-};
 
-inline bool operator==(SourceLoc a, SourceLoc b) {
-    return a.line == b.line && a.column == b.column;
-}
-inline bool operator!=(SourceLoc a, SourceLoc b) {
-    return !(a == b);
-}
+    constexpr bool operator==(const SourceLoc&) const = default;
+};
 
 struct SourceRange {
     SourceLoc begin;

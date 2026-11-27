@@ -97,8 +97,8 @@ than a mutable Compiler object:
 
     TokenizedSource tokenize_file/tokenize_string(...)
     ParsedProgram   parse(TokenizedSource)
-    AnalyzedProgram analyze(ParsedProgram, TypeContext&, TypeLayout&)
-    llvm::Module    generate_module(const AnalyzedProgram&, TargetEnvironment&, name)
+    AnalyzedProgram analyze(ParsedProgram, TypeLayout&)
+    llvm::Module    generate_module(AnalyzedProgram&, TargetEnvironment&, name)
     void            optimize_module(llvm::Module&)
     void            write_module(const llvm::Module&, path, source_filename)
     int             run(filename, CompileMode)
@@ -113,10 +113,12 @@ do not need:
 - ParsedProgram owns the SymbolInternalizer and the completed AST.  The parser
   consumes the token vector, so tokens are destroyed with the input stage; AST
   names remain valid because symbol ownership moved forward.
-- AnalyzedProgram owns the ParsedProgram and the SemanticModel.  It borrows
-  TypeContext and TypeLayout because those are shared with CodeGen.  Its
-  constructor is private and only analyze() can create it, so a model that Sema
-  has not completed cannot satisfy a later stage's requirement.
+- AnalyzedProgram owns the ParsedProgram, the SemanticModel, and the TypeContext.
+  It borrows TypeLayout because it is shared with CodeGen.  Its constructor is
+  private and only analyze() can create it, so a model that Sema has not
+  completed cannot satisfy a later stage's requirement.  The TypeContext is
+  declared after the parsed program, so its tag records are destroyed before the
+  symbol interner their names point into.
 - TargetEnvironment owns the LLVMContext, DataLayout, and TypeLayout, and the
   target triple.  Its constructor performs the one-time LLVM target
   registration, derives the DataLayout from a generic-CPU target machine (with
@@ -140,11 +142,13 @@ run() composes the stages for each mode:
 
 Frontend-only modes build a local FrontendEnvironment (LLVMContext,
 DataLayout(""), TypeLayout) for Sema's sizeof handling.  In compile modes the
-TargetEnvironment is declared before TypeContext and AnalyzedProgram, and the
-module after them, so reverse declaration order destroys the module first, then
-the analyzed program, then the borrowed types/layout, then the environment that
-owns the context and layout.  The same ordering lets a CompileError from any
-phase unwind without returning a partially analyzed stage result.
+TargetEnvironment is declared before the AnalyzedProgram, and the module after
+it, so reverse declaration order destroys the module first, then the analyzed
+program with its owned model and TypeContext, then the borrowed layout.  Inside
+AnalyzedProgram the TypeContext is declared after the parsed program, so the tag
+records it owns die before the symbol interner.  The same ordering lets a
+CompileError from any phase unwind without returning a partially analyzed stage
+result.
 
 ### AST ownership and node relationships
 
@@ -245,19 +249,19 @@ static predicates (isInteger, isPointer, isFunction, isObject, ...) are thin
 queries over the variant.  Type objects are immutable once interned.
 
 TypeContext remains the canonical interner: structurally identical pointer,
-function, and array types share one Type object; struct types are keyed by
-their StructDecl identity; primitive types are singletons.  Type objects are
-owned by TypeContext in stable heap storage, so const Type* is a stable
-canonical handle.  Incomplete and completed references to the same struct
-retain the same Type, recursive structs through pointers work, and shadowed
-tags have distinct identities.
+function, and array types share one Type object; primitive types are singletons;
+a struct record is created with its canonical struct type, which is reached
+through record->type.  Type objects are owned by TypeContext in stable heap
+storage, so const Type* is a stable canonical handle.  Incomplete and completed
+references to the same struct retain the same Type, recursive structs through
+pointers work, and shadowed tags have distinct identities.
 
 TypeContext also owns the tag records.  add_struct creates a record and its
 canonical struct type together; Sema then fills the record's fields and marks
 it complete, which is what makes recursive and incomplete types possible.  The
-type layer therefore no longer depends on the semantic model: Type.cpp includes
-only Type.hpp, and the model holds non-owning links from scopes, declarations,
-and type specifiers.
+type layer therefore does not depend on the semantic model: Type.cpp includes
+only Type.hpp and Support.hpp, and the model holds non-owning links from
+scopes, declarations, and type specifiers.
 
 TypeLayout maps types to LLVM types and uses the host llvm::DataLayout for
 sizes, alignment, and field offsets; Sema and CodeGen share it, so sizeof
@@ -598,16 +602,15 @@ only on DPs to its left.
    affect any FR, so those behaviours are verified through the driver, not per
    stage.
 
-2. The type/record cluster {Typ, Mod, Lay, Sema} is still the densest block,
-   but it is no longer cyclic.  TypeContext owns the tag records and keys
-   struct identity by the StructDecl pointer (Type.cpp); StructDecl holds the
-   canonical Type* and the field list TypeLayout reads.  Sema creates records
-   through TypeContext::add_struct and is their only writer, so the dependency
-   runs one way: Sema writes records through TypeContext, TypeLayout reads
-   them, and neither the type layer nor the model depends on Sema.  In matrix
-   terms FR-TYPE marks Mod and FR-NAME marks Typ, so the two requirements
-   share state, but a change to struct representation stays inside the type
-   layer.
+2. The type/record cluster {Typ, Mod, Lay, Sema} is the densest block, but it
+   is acyclic.  TypeContext owns the tag records and creates each record's
+   canonical struct type; StructDecl holds the field list TypeLayout reads.
+   Sema creates records through TypeContext::add_struct and is their only
+   writer, so the dependency runs one way: Sema writes records through
+   TypeContext, TypeLayout reads them, and neither the type layer nor the model
+   depends on Sema.  In matrix terms FR-TYPE marks Mod and FR-NAME marks Typ,
+   so the two requirements share state, but a change to struct representation
+   stays inside the type layer.
 
 3. Layout is split between computation and application.  TypeLayout computes
    sizeof and offsets (Type.cpp); Sema applies them to sizeof expressions
@@ -626,27 +629,13 @@ change to one can regress the other, and neither is reviewed in isolation.
 This is not a cycle, and splitting the class is only worth its cost when a
 concrete change forces it.
 
-### Coupling signals and resolved cuts
+### Open coupling
 
-1. StructDecl ownership (resolved).  The tag record moved from SemanticModel to
-   Type.hpp and is now owned by TypeContext: add_struct creates a record and
-   its canonical struct type together, and Type.cpp no longer includes
-   SemanticModel.hpp.  The model keeps non-owning links from scopes,
-   declarations, and type specifiers, so the type layer is usable and testable
-   on its own and struct-representation changes stay in one module.
-
-2. Write-only record state (resolved).  FieldInfo::offset, StructDecl::loc, and
-   StructDecl::anonymous were written but never read; all three are gone, which
-   also removes the second Sema -> TypeLayout call.  AST.hpp no longer includes
-   Type.hpp for a Type it never names.  Field offsets remain a TypeLayout query
-   covered by TypeTests, but no record stores them; CodeGen uses LLVM's
-   CreateStructGEP.
-
-3. Sema's two requirements (open).  A name-resolution pass and a type-checking
-   pass over the same model would give FR-NAME and FR-TYPE separate owners, but
-   the two share scope, declarator, and entity machinery that would have to be
-   duplicated or extracted first.  The matrix records the coupling; it does not
-   yet justify the split.
+The one structural cut still open is splitting Sema.  A name-resolution pass and
+a type-checking pass over the same model would give FR-NAME and FR-TYPE separate
+owners, but the two share scope, declarator, and entity machinery that would
+have to be duplicated or extracted first.  The matrix records the coupling; it
+does not yet justify the split.
 
 Scope: this matrix covers behaviour-bearing modules.  LLVM itself, the Catch2
 suite, and the conformance harness are outside it.
@@ -697,9 +686,9 @@ signal to resolve or to justify here, not a cell to add silently.
 21. The Printer consumes only the AST and writes to a caller-owned stream; it
     holds no semantic model, intermediate text, or formatting state between
     nodes.
-22. A struct tag record is owned by TypeContext; scopes, declarations, and type
-    specifiers hold non-owning links, and Sema is the only writer that
-    completes a record.
+22. A struct tag record is owned by TypeContext and created only through
+    add_struct; scopes, declarations, and type specifiers hold non-owning links,
+    and Sema is the only writer that completes a record.
 
 ## Build and test
 
@@ -798,3 +787,7 @@ libLLVM-23.dylib, and links the tests against Catch2 3.
 - --optimize intentionally keeps single-input PHIs and trivially redundant
   blocks; the required SCCP transformations (constant substitution, branch
   folding, dead instruction removal, unreachable block removal) are performed.
+- --parse and --print-ast build their TypeLayout over an empty DataLayout, while
+  --compile and --optimize use the target layout.  No C4 construct's validity
+  depends on sizeof, so the two modes cannot currently disagree; a future rule
+  that does would have to give frontend modes the target layout as well.

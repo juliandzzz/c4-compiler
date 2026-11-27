@@ -87,7 +87,6 @@ private:
 /// A frontend environment equivalent to run()'s frontend-only setup: no target
 /// registration, no TargetMachine.
 struct FrontendFixture {
-    TypeContext types;
     llvm::LLVMContext context;
     llvm::DataLayout data_layout{""};
     TypeLayout layout{context, data_layout};
@@ -128,9 +127,9 @@ TEST_CASE("analysis records a semantic model for a completed AST", "[pipeline]")
     ParsedProgram parsed = parse(tokenize_string("pipeline.c", "int main(void) { return 0; }"));
 
     FrontendFixture frontend;
-    AnalyzedProgram analyzed = analyze(std::move(parsed), frontend.types, frontend.layout);
+    AnalyzedProgram analyzed = analyze(std::move(parsed), frontend.layout);
 
-    CHECK(&analyzed.types() == &frontend.types);
+    CHECK(analyzed.types().int_type() != nullptr);
     CHECK(&analyzed.layout() == &frontend.layout);
     REQUIRE(analyzed.model().entity_count() == 1);
 
@@ -149,10 +148,9 @@ TEST_CASE("analysis records a semantic model for a completed AST", "[pipeline]")
 
 TEST_CASE("code generation uses the analyzed program and target layout", "[pipeline]") {
     TargetEnvironment target;
-    TypeContext types;
     AnalyzedProgram analyzed =
         analyze(parse(tokenize_string("pipeline.c", "int main(void) { int x; x = 42; return x; }")),
-                types, target.layout());
+                target.layout());
 
     std::unique_ptr<llvm::Module> module = generate_module(analyzed, target, "pipeline.ll");
     REQUIRE(module != nullptr);
@@ -173,7 +171,7 @@ TEST_CASE("frontend phases run without a target environment", "[pipeline]") {
     FrontendFixture frontend;
     AnalyzedProgram analyzed =
         analyze(parse(tokenize_string("pipeline.c", "int main(void) { return sizeof(int); }")),
-                frontend.types, frontend.layout);
+                frontend.layout);
 
     std::ostringstream printed;
     Printer printer(analyzed.ast(), printed);
@@ -189,7 +187,7 @@ TEST_CASE("phase failures produce no stage result", "[pipeline]") {
 
     FrontendFixture frontend;
     REQUIRE_THROWS_AS(analyze(parse(tokenize_string("bad.c", "int main(void) { return missing; }")),
-                              frontend.types, frontend.layout),
+                              frontend.layout),
                       CompileError);
 
     CHECK(errors.text().find("bad.c:1:") != std::string::npos);
@@ -209,10 +207,8 @@ TEST_CASE("independent invocations do not share symbols or models", "[pipeline]"
 
     FrontendFixture first_frontend;
     FrontendFixture second_frontend;
-    AnalyzedProgram first_analyzed =
-        analyze(std::move(first), first_frontend.types, first_frontend.layout);
-    AnalyzedProgram second_analyzed =
-        analyze(std::move(second), second_frontend.types, second_frontend.layout);
+    AnalyzedProgram first_analyzed = analyze(std::move(first), first_frontend.layout);
+    AnalyzedProgram second_analyzed = analyze(std::move(second), second_frontend.layout);
 
     REQUIRE(first_analyzed.model().entity_count() == 1);
     REQUIRE(second_analyzed.model().entity_count() == 1);
@@ -225,8 +221,6 @@ TEST_CASE("independent invocations do not share symbols or models", "[pipeline]"
                                                       second_name))
               .name == second_name);
 
-    CHECK(first_analyzed.types().int_type() == first_frontend.types.int_type());
-    CHECK(second_analyzed.types().int_type() == second_frontend.types.int_type());
     CHECK(first_analyzed.types().int_type() != second_analyzed.types().int_type());
 }
 

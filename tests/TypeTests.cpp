@@ -99,33 +99,29 @@ TEST_CASE("TypeContext preserves struct identity across completion", "[type]") {
     TypeContext types;
     SymbolInternalizer symbols;
 
-    StructDecl node;
-    node.tag = symbols.internalize("Node");
-    const Type* incomplete = types.struct_type(&node);
-    CHECK(incomplete == types.struct_type(&node));
+    StructDecl* node = types.add_struct(symbols.internalize("Node"));
+    const Type* incomplete = node->type;
     CHECK(incomplete->is<Type::Struct>());
-    CHECK(incomplete->record() == &node);
+    CHECK(incomplete->record() == node);
     CHECK(Type::is_struct(incomplete));
     CHECK(Type::is_object(incomplete));
     CHECK(TypeContext::to_string(incomplete) == "struct Node");
 
-    node.complete = true;
-    node.type = incomplete;
-    CHECK(types.struct_type(&node) == incomplete);
+    node->complete = true;
+    CHECK(node->type == incomplete);
 
     // Recursion through a pointer keeps the canonical struct type.
-    node.fields.push_back(FieldInfo{Symbol(), types.pointer_to(incomplete)});
-    CHECK(node.fields[0].type->pointee() == incomplete);
-    CHECK(types.pointer_to(incomplete) == types.pointer_to(types.struct_type(&node)));
+    node->fields.push_back(FieldInfo{Symbol(), types.pointer_to(incomplete)});
+    CHECK(node->fields[0].type->pointee() == incomplete);
+    CHECK(types.pointer_to(incomplete) == types.pointer_to(node->type));
 
-    // Distinct tags, including shadowed ones, have distinct identities.
-    StructDecl other;
-    other.tag = symbols.internalize("Node");
-    CHECK(types.struct_type(&other) != incomplete);
-    CHECK(types.pointer_to(types.struct_type(&other)) != types.pointer_to(incomplete));
+    // Distinct records, including shadowed tags, have distinct identities.
+    StructDecl* other = types.add_struct(symbols.internalize("Node"));
+    CHECK(other->type != incomplete);
+    CHECK(types.pointer_to(other->type) != types.pointer_to(incomplete));
 
-    StructDecl anonymous;
-    CHECK(TypeContext::to_string(types.struct_type(&anonymous)) == "struct <anonymous>");
+    StructDecl* anonymous = types.add_struct(Symbol());
+    CHECK(TypeContext::to_string(anonymous->type) == "struct <anonymous>");
 }
 
 TEST_CASE("Type predicates and printing follow the active alternative", "[type]") {
@@ -133,8 +129,7 @@ TEST_CASE("Type predicates and printing follow the active alternative", "[type]"
     const Type* int_pointer = types.pointer_to(types.int_type());
     const Type* char_array = types.array_of(types.char_type(), 4);
     const Type* function = types.function_of(types.void_type(), {});
-    StructDecl record;
-    const Type* structure = types.struct_type(&record);
+    const Type* structure = types.add_struct(Symbol())->type;
 
     CHECK(Type::is_void(types.void_type()));
     CHECK(Type::is_char(types.char_type()));
@@ -179,16 +174,15 @@ TEST_CASE("TypeLayout maps primitive, pointer, array, and struct types", "[type]
     CHECK(layout.size_of(types.pointer_to(types.int_type())) == 8);
     CHECK(layout.size_of(types.array_of(types.int_type(), 3)) == 12);
 
-    StructDecl record;
-    record.complete = true;
-    const Type* record_type = types.struct_type(&record);
-    record.type = record_type;
-    record.fields.push_back(FieldInfo{Symbol(), types.char_type()});
-    record.fields.push_back(FieldInfo{Symbol(), types.int_type()});
+    StructDecl* record = types.add_struct(Symbol());
+    record->complete = true;
+    const Type* record_type = record->type;
+    record->fields.push_back(FieldInfo{Symbol(), types.char_type()});
+    record->fields.push_back(FieldInfo{Symbol(), types.int_type()});
 
     CHECK(layout.size_of(record_type) == 8);
-    CHECK(layout.field_offset(&record, 0) == 0);
-    CHECK(layout.field_offset(&record, 1) == 4);
+    CHECK(layout.field_offset(record, 0) == 0);
+    CHECK(layout.field_offset(record, 1) == 4);
 }
 
 TEST_CASE("sizeof AST distinguishes expression and type-name forms", "[parser][type][ast]") {

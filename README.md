@@ -39,8 +39,8 @@ source bytes
 The driver is phase-oriented rather than a mutable compiler object:
 tokenize_file/tokenize_string return a TokenizedSource that owns the token stream
 and its symbol interner; parse returns a ParsedProgram that owns the AST and
-symbols; analyze returns an AnalyzedProgram that owns the semantic model and
-borrows the type context and layout; compile modes construct a
+symbols; analyze returns an AnalyzedProgram that owns the semantic model and the
+type context and borrows the layout; compile modes construct a
 TargetEnvironment that owns the LLVM context, data layout, and type layout.
 Frontend-only modes never register LLVM targets or create a target machine.
 

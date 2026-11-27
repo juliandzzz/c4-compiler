@@ -307,7 +307,7 @@ const Type* Sema::resolve_type_spec(TypeSpecId id, bool declare_tag) {
     // specifier shares the record.
     StructDecl* resolved = model_.type_spec(id).record;
     if (resolved)
-        return types_.struct_type(resolved);
+        return resolved->type;
 
     if (auto* definition = std::get_if<TypeSpec::StructDefinition>(&spec.node))
         return resolve_struct_definition(id, *definition, spec.loc);
@@ -389,7 +389,7 @@ const Type* Sema::resolve_struct_reference(TypeSpecId id,
         }
     }
     model_.type_spec(id).record = record;
-    return types_.struct_type(record);
+    return record->type;
 }
 
 Sema::DeclResult Sema::resolve_declarator(DeclaratorId id, const Type* base) {

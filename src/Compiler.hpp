@@ -38,14 +38,15 @@ TokenizedSource tokenize_string(std::string filename, std::string source);
 ParsedProgram parse(TokenizedSource source);
 
 /// Runs semantic analysis over a completed AST.  The result owns the semantic
-/// model and the parsed program; types and layout are borrowed and must outlive
-/// it.
-AnalyzedProgram analyze(ParsedProgram program, TypeContext& types, TypeLayout& layout);
+/// model, the type context, and the parsed program; the type layout is
+/// borrowed and must outlive it.
+AnalyzedProgram analyze(ParsedProgram program, TypeLayout& layout);
 
 /// Lowers an analyzed program into a verified LLVM module.  The module uses the
 /// target's LLVMContext, so it is consistent with the TypeLayout that Sema and
-/// CodeGen share.
-std::unique_ptr<llvm::Module> generate_module(const AnalyzedProgram& program,
+/// CodeGen share.  Lowering interns decayed pointer types, so the program is
+/// taken by non-const reference.
+std::unique_ptr<llvm::Module> generate_module(AnalyzedProgram& program,
                                               TargetEnvironment& target, std::string module_name);
 
 /// mem2reg followed by the project's SCCP, then an LLVM verifier check.
@@ -117,9 +118,12 @@ private:
 };
 
 /// A parsed program with completed semantic analysis.  The model refers to AST
-/// node IDs, so it owns the parsed program.  TypeContext and TypeLayout are
-/// borrowed because they are shared with code generation; run() constructs
-/// them first, which guarantees they outlive this object.
+/// node IDs, so it owns the parsed program.  It also owns the TypeContext, so
+/// tag records and the symbols they name die in the right order: the
+/// TypeContext is declared last and is therefore destroyed before the parsed
+/// program's symbol interner.  The TypeLayout is borrowed because it is shared
+/// with code generation; run() constructs it first, which guarantees it
+/// outlives this object.
 class AnalyzedProgram {
 public:
     AnalyzedProgram(AnalyzedProgram&&) noexcept = default;
@@ -135,7 +139,10 @@ public:
     const SemanticModel& model() const {
         return model_;
     }
-    TypeContext& types() const {
+    TypeContext& types() {
+        return types_;
+    }
+    const TypeContext& types() const {
         return types_;
     }
     TypeLayout& layout() const {
@@ -143,15 +150,15 @@ public:
     }
 
 private:
-    friend AnalyzedProgram analyze(ParsedProgram program, TypeContext& types, TypeLayout& layout);
+    friend AnalyzedProgram analyze(ParsedProgram program, TypeLayout& layout);
 
-    AnalyzedProgram(ParsedProgram program, TypeContext& types, TypeLayout& layout)
-        : program_(std::move(program)), model_(program_.ast()), types_(types), layout_(layout) {}
+    AnalyzedProgram(ParsedProgram program, TypeLayout& layout)
+        : program_(std::move(program)), model_(program_.ast()), layout_(layout) {}
 
     ParsedProgram program_;
     SemanticModel model_;
-    TypeContext& types_;
     TypeLayout& layout_;
+    TypeContext types_;
 };
 
 /// The LLVM resources required for target-specific IR generation.  Constructing

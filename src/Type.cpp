@@ -1,11 +1,12 @@
 #include "Type.hpp"
 
+#include "Support.hpp"
+
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/LLVMContext.h"
 
 #include <cassert>
-#include <stdexcept>
 
 TypeContext::TypeContext() {
     void_ = allocate(Type::Void{});
@@ -51,79 +52,71 @@ const Type* TypeContext::array_of(const Type* element, uint64_t count) {
     return result;
 }
 
-const Type* TypeContext::struct_type(StructDecl* record) {
-    auto it = struct_types_.find(record);
-    if (it != struct_types_.end())
-        return it->second;
-    const Type* result = allocate(Type::Struct{record});
-    struct_types_[record] = result;
-    return result;
-}
-
 StructDecl* TypeContext::add_struct(Symbol tag) {
     auto record = std::make_unique<StructDecl>();
     record->tag = tag;
     StructDecl* result = record.get();
+    result->type = allocate(Type::Struct{result});
     records_.push_back(std::move(record));
-    result->type = struct_type(result);
     return result;
 }
 
 std::string TypeContext::to_string(const Type* type) {
     if (!type)
         return "<null>";
-    if (type->is<Type::Void>())
-        return "void";
-    if (type->is<Type::Char>())
-        return "char";
-    if (type->is<Type::Int>())
-        return "int";
-    if (const auto* pointer = type->get_if<Type::Pointer>())
-        return to_string(pointer->pointee) + " *";
-    if (const auto* array = type->get_if<Type::Array>())
-        return to_string(array->element) + "[" + std::to_string(array->count) + "]";
-    if (const auto* function = type->get_if<Type::Function>()) {
-        std::string s = to_string(function->result) + " (";
-        for (size_t i = 0; i < function->params.size(); ++i) {
-            if (i)
-                s += ", ";
-            s += to_string(function->params[i]);
-        }
-        if (function->params.empty())
-            s += "void";
-        s += ")";
-        return s;
-    }
-    if (const auto* structure = type->get_if<Type::Struct>()) {
-        if (structure->record && structure->record->tag)
-            return "struct " + *structure->record->tag;
-        return "struct <anonymous>";
-    }
-    return "<type>";
+    return type->visit(Overloaded{
+        [](const Type::Void&) { return std::string("void"); },
+        [](const Type::Char&) { return std::string("char"); },
+        [](const Type::Int&) { return std::string("int"); },
+        [](const Type::Pointer& pointer) {
+            return to_string(pointer.pointee) + " *";
+        },
+        [](const Type::Array& array) {
+            return to_string(array.element) + "[" + std::to_string(array.count) + "]";
+        },
+        [](const Type::Function& function) {
+            std::string s = to_string(function.result) + " (";
+            for (size_t i = 0; i < function.params.size(); ++i) {
+                if (i)
+                    s += ", ";
+                s += to_string(function.params[i]);
+            }
+            if (function.params.empty())
+                s += "void";
+            s += ")";
+            return s;
+        },
+        [](const Type::Struct& structure) {
+            if (structure.record && structure.record->tag)
+                return "struct " + *structure.record->tag;
+            return std::string("struct <anonymous>");
+        },
+    });
 }
 
 llvm::Type* TypeLayout::llvm_type(const Type* type) const {
     assert(type && "missing C4 type");
-    if (type->is<Type::Void>())
-        return llvm::Type::getVoidTy(context_);
-    if (type->is<Type::Char>())
-        return llvm::Type::getInt8Ty(context_);
-    if (type->is<Type::Int>())
-        return llvm::Type::getInt32Ty(context_);
-    if (type->is<Type::Pointer>())
-        return llvm::PointerType::get(context_, 0);
-    if (const auto* array = type->get_if<Type::Array>())
-        return llvm::ArrayType::get(llvm_type(array->element), array->count);
-    if (const auto* function = type->get_if<Type::Function>()) {
-        std::vector<llvm::Type*> params;
-        params.reserve(function->params.size());
-        for (const Type* p : function->params)
-            params.push_back(llvm_type(p));
-        return llvm::FunctionType::get(llvm_type(function->result), params, false);
-    }
-    if (const auto* structure = type->get_if<Type::Struct>())
-        return llvm_struct(structure->record);
-    throw std::logic_error("type: unhandled type category");
+    return type->visit(Overloaded{
+        [this](const Type::Void&) -> llvm::Type* { return llvm::Type::getVoidTy(context_); },
+        [this](const Type::Char&) -> llvm::Type* { return llvm::Type::getInt8Ty(context_); },
+        [this](const Type::Int&) -> llvm::Type* { return llvm::Type::getInt32Ty(context_); },
+        [this](const Type::Pointer&) -> llvm::Type* {
+            return llvm::PointerType::get(context_, 0);
+        },
+        [this](const Type::Array& array) -> llvm::Type* {
+            return llvm::ArrayType::get(llvm_type(array.element), array.count);
+        },
+        [this](const Type::Function& function) -> llvm::Type* {
+            std::vector<llvm::Type*> params;
+            params.reserve(function.params.size());
+            for (const Type* parameter : function.params)
+                params.push_back(llvm_type(parameter));
+            return llvm::FunctionType::get(llvm_type(function.result), params, false);
+        },
+        [this](const Type::Struct& structure) -> llvm::Type* {
+            return llvm_struct(structure.record);
+        },
+    });
 }
 
 llvm::StructType* TypeLayout::llvm_struct(StructDecl* record) const {

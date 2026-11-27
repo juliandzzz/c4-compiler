@@ -32,12 +32,7 @@ template <typename Tag> struct NodeId {
     explicit operator bool() const {
         return valid();
     }
-    bool operator==(NodeId other) const {
-        return index == other.index;
-    }
-    bool operator!=(NodeId other) const {
-        return !(*this == other);
-    }
+    constexpr bool operator==(const NodeId&) const = default;
 };
 
 struct ExprTag {};
